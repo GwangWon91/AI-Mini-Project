@@ -22,9 +22,8 @@ class AgentState(TypedDict, total=False):
     competitor: str             # Fan-out 갈래 하나가 맡은 기업 (Send로 전달)
 
     # ── Supervisor ──────────────────────
-    plan: list[str]             # 실행할 작업 목록
-    plan_index: int             # 지금까지 진행한 작업 수
     next: str                   # 다음에 실행할 노드 이름
+    research_count: int         # researcher 실행(검색) 횟수
 
     # ── 작업 결과 ────────────────────────
     evidence: list[dict]                # researcher 가 모은 근거 자료

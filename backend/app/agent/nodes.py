@@ -32,6 +32,16 @@ from app.retrieval import index_exists, search_docs, search_web, web_search_enab
 @traced("researcher")
 async def researcher(state: AgentState) -> dict:
     item_id, query = state["item_id"], state["query"]
+    research_count = state.get("research_count", 0) + 1
+
+    if research_count > 1:
+        # 재검색 : 웹에서 최신 자료를 더 찾아 기존 근거에 이어 붙임 (이미 있는 출처는 제외)
+        evidence = state.get("evidence", [])
+        known = {e["source"] for e in evidence}
+        web = await search_web(f"{state['item_name']} {query} 최신 뉴스", max_results=5)
+        added = [w for w in web if w["source"] not in known]
+        emit(Progress(node="researcher", message=f"재검색 웹 {len(web)}건 중 새 근거 {len(added)}건 추가"))
+        return {"evidence": evidence + added, "research_count": research_count}
 
     if not index_exists(item_id):
         emit(Progress(node="researcher", message=f"'{item_id}' 문서 인덱스가 없습니다. scripts/ingest.py 를 먼저 실행하세요."))
@@ -45,7 +55,7 @@ async def researcher(state: AgentState) -> dict:
     else:
         emit(Progress(node="researcher", message="TAVILY_API_KEY 가 없어 웹 검색을 건너뜁니다."))
 
-    return {"evidence": docs + web}
+    return {"evidence": docs + web, "research_count": research_count}
 
 
 # ──────────────────────────────────────────────────────────────

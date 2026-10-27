@@ -22,7 +22,7 @@ from app.agent.prompts import (
 from app.agent.state import AgentState
 from app.agent.tracing import traced
 from app.events import BranchEnd, BranchStart, Evaluation, Progress, Token, emit
-from app.llm import ainvoke_tracked, astream_tracked
+from app.llm import BudgetExceeded, ainvoke_tracked, astream_tracked, budget_exceeded
 from app.retrieval import index_exists, search_docs, search_web, web_search_enabled
 
 
@@ -143,7 +143,17 @@ async def writer(state: AgentState) -> dict:
             f"경쟁사 분석 결과:\n{format_findings(state.get('competitor_findings', []))}"
         )),
     ]
-    draft = await astream_tracked(messages, node="writer")
+    try:
+        draft = await astream_tracked(messages, node="writer")
+    except BudgetExceeded:
+        # 비용 상한 도달 : LLM 없이 지금까지 모은 결과로 마무리
+        sources = "\n".join(f"- [{i}] {e['title']} | {e['source']}" for i, e in enumerate(state.get("evidence", []), start=1))
+        draft = (
+            "## 비용 상한 도달\nLLM 보고서 작성을 생략하고 지금까지 모은 결과를 정리합니다.\n\n"
+            f"## 경쟁사 분석 결과\n{format_findings(state.get('competitor_findings', []))}\n\n"
+            f"## 근거 자료 목록\n{sources}\n"
+        )
+        emit(Token(node="writer", text=draft))
     return {"draft": draft}
 
 
@@ -167,4 +177,10 @@ async def step_evaluator(state: AgentState) -> dict:
 
 
 def route_after_evaluation(state: AgentState) -> str:
-    return "end" if state.get("eval_passed") else "writer"
+    if state.get("eval_passed"):
+        return "end"
+    if budget_exceeded():
+        # 비용 상한에 도달했으면 재시도하지 않고 종료
+        emit(Progress(node="step_evaluator", message="[비용 상한] 도달로 보고서 재작성을 생략하고 종료"))
+        return "end"
+    return "writer"

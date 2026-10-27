@@ -14,7 +14,9 @@ from langgraph.types import Send
 
 from app.agent.state import AgentState
 from app.agent.tracing import traced
+from app.config import settings
 from app.events import Progress, Route, emit
+from app.llm import budget_exceeded, spent_usd
 
 WORKERS = ["researcher", "competitor_analyst", "writer"]
 
@@ -39,6 +41,8 @@ async def supervisor(state: AgentState) -> dict:
 
     if research_count == 0:
         next_worker, reason = "researcher", "아직 모은 근거가 없음"
+    elif budget_exceeded():
+        next_worker, reason = "writer", f"비용 상한 도달 (${spent_usd():.5f} / ${settings.cost_limit_usd:.5f}) : 남은 작업 생략"
     elif research_count < MAX_RESEARCH and len(evidence) < MIN_EVIDENCE:
         next_worker, reason = "researcher", f"근거가 {len(evidence)}건뿐이라 재검색"
     elif research_count < MAX_RESEARCH and asks_latest and web_count < MIN_WEB_FOR_LATEST:

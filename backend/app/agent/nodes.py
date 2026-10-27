@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -76,23 +77,27 @@ async def analyze_competitor(state: AgentState, competitor: str) -> dict:
     }
 
 
+BRANCH_TIMEOUT_SEC = 30   # 갈래 하나의 시간 제한
+
+
 @traced("competitor_analyst")
 async def competitor_analyst(state: AgentState) -> dict:
-    competitors = state.get("competitors", [])
-    emit(Progress(node="competitor_analyst", message=f"분석 대상 {len(competitors)}개 기업: {', '.join(competitors)}"))
+    """Send로 나뉜 갈래 하나에서 기업 한 곳을 분석합니다."""
+    competitor = state["competitor"]
+    emit(BranchStart(node="competitor_analyst", branch=competitor))
+    started = time.perf_counter()
 
-    update: dict = {}
-    for competitor in competitors:
-        emit(BranchStart(node="competitor_analyst", branch=competitor))
-        started = time.perf_counter()
+    try:
+        finding = await asyncio.wait_for(analyze_competitor(state, competitor), timeout=BRANCH_TIMEOUT_SEC)
+    except Exception as e:
+        # 실패한 갈래는 기록만 하고 나머지 갈래는 계속 진행
+        reason = f"시간 제한 {BRANCH_TIMEOUT_SEC}초 초과" if isinstance(e, asyncio.TimeoutError) else f"{type(e).__name__}: {e}"
+        emit(Progress(node="competitor_analyst", message=f"[{competitor}] 분석 실패 ({reason})"))
+        finding = {"competitor": competitor, "analysis": f"분석 실패 ({reason})", "sources": []}
 
-        finding = await analyze_competitor(state, competitor)
-        update["competitor_findings"] = [finding]      # 기업별 분석 결과 저장
-
-        elapsed = int((time.perf_counter() - started) * 1000)
-        emit(BranchEnd(node="competitor_analyst", branch=competitor, duration_ms=elapsed))
-
-    return update
+    elapsed = int((time.perf_counter() - started) * 1000)
+    emit(BranchEnd(node="competitor_analyst", branch=competitor, duration_ms=elapsed))
+    return {"competitor_findings": [finding]}
 
 
 # ──────────────────────────────────────────────────────────────

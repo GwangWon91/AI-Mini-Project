@@ -10,9 +10,11 @@ Supervisor
 """
 from __future__ import annotations
 
+from langgraph.types import Send
+
 from app.agent.state import AgentState
 from app.agent.tracing import traced
-from app.events import Route, emit
+from app.events import Progress, Route, emit
 
 WORKERS = ["researcher", "competitor_analyst", "writer"]
 
@@ -35,6 +37,11 @@ async def supervisor(state: AgentState) -> dict:
     return {"plan": plan, "plan_index": index + 1, "next": next_worker}
 
 
-def route_from_supervisor(state: AgentState) -> str:
+def route_from_supervisor(state: AgentState) -> str | list[Send]:
     """조건부 엣지: Supervisor가 정한 다음 노드 이름을 돌려줍니다."""
+    if state["next"] == "competitor_analyst":
+        # Fan-out : 기업마다 갈래를 나눠 동시에 실행
+        competitors = state.get("competitors", [])
+        emit(Progress(node="competitor_analyst", message=f"분석 대상 {len(competitors)}개 기업: {', '.join(competitors)}"))
+        return [Send("competitor_analyst", {**state, "competitor": c}) for c in competitors]
     return state["next"]

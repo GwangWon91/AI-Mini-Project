@@ -29,14 +29,28 @@ from app.retrieval import index_exists, search_docs, search_web, web_search_enab
 # ──────────────────────────────────────────────────────────────
 # researcher : 근거 자료 수집
 # ──────────────────────────────────────────────────────────────
+POOR_EVIDENCE_SAMPLE = [
+    {"kind": "web", "source": "", "title": "업계 동향", "content": "해당 기술에 대한 관심이 커지고 있습니다."},
+    {"kind": "web", "source": "", "title": "시장 전망", "content": "여러 기업이 개발을 진행하고 있습니다."},
+]
+
+
 @traced("researcher")
 async def researcher(state: AgentState) -> dict:
     item_id, query = state["item_id"], state["query"]
     research_count = state.get("research_count", 0) + 1
+    feedback = state.get("research_feedback", "")
+    if feedback:
+        emit(Progress(node="researcher", message=f"[재시도] 직전 평가 미통과 이유 반영 : {feedback}"))
+
+    # 점검용 테스트 모드: 출처 없는 일반론 근거만 만듭니다.
+    if state.get("test_mode"):
+        emit(Progress(node="researcher", message="[테스트 모드] 부실한 근거를 생성합니다."))
+        return {"evidence": POOR_EVIDENCE_SAMPLE, "research_count": research_count}
 
     if research_count > 1:
-        # 재검색 : 웹에서 최신 자료를 더 찾아 기존 근거에 이어 붙임 (이미 있는 출처는 제외)
-        evidence = state.get("evidence", [])
+        # 재검색 : 웹에서 최신 자료를 더 찾아 기존 근거에 이어 붙임 (이미 있는 출처, 출처 없는 근거는 제외)
+        evidence = [e for e in state.get("evidence", []) if e.get("source")]
         known = {e["source"] for e in evidence}
         web = await search_web(f"{state['item_name']} {query} 최신 뉴스", max_results=5)
         added = [w for w in web if w["source"] not in known]
@@ -63,8 +77,26 @@ async def researcher(state: AgentState) -> dict:
 #  - 기업마다 근거를 추가로 찾고, LLM으로 현황과 TRL을 추정합니다.
 #  - 기업 하나의 분석을 "갈래(branch)"라고 부르며, 갈래마다 시작/종료 이벤트를 남깁니다.
 # ──────────────────────────────────────────────────────────────
+POOR_ANALYSIS_SAMPLE = (
+    "- 현황 요약: 기술 개발을 진행 중인 것으로 보이며 향후 성과가 기대됩니다.\n"
+    "- 불확실한 점: 시장 상황은 변할 수 있습니다."
+)
+
+
 async def analyze_competitor(state: AgentState, competitor: str) -> dict:
-    """기업 하나를 분석해 {"competitor": 기업명, "analysis": 분석 내용, "sources": [...]} 를 돌려줍니다."""
+    """
+    기업 하나를 분석해 {"competitor": 기업명, "analysis": 분석 내용, "sources": [...], "evidence": [...]} 를 돌려줍니다.
+    analysis 의 근거 번호 [n]은 이 갈래의 evidence 번호이며, Supervisor 가 전체 근거 번호로 바꿉니다.
+    """
+    feedback = state.get("analyst_feedback", {}).get(competitor, "")
+    if feedback:
+        emit(Progress(node="competitor_analyst", message=f"[{competitor}] [재시도] 직전 평가 미통과 이유 반영 : {feedback}"))
+
+    # 점검용 테스트 모드: TRL과 근거 번호가 없는 일반론 분석을 만듭니다.
+    if state.get("test_mode"):
+        emit(Progress(node="competitor_analyst", message=f"[{competitor}] [테스트 모드] 부실한 분석을 생성합니다."))
+        return {"competitor": competitor, "analysis": POOR_ANALYSIS_SAMPLE, "sources": [], "evidence": []}
+
     item_name = state["item_name"]
     search_query = f"{competitor} {item_name}"
 
@@ -72,18 +104,19 @@ async def analyze_competitor(state: AgentState, competitor: str) -> dict:
     web = await search_web(search_query, max_results=2)
     evidence = docs + web
 
+    request = f"분석 아이템: {item_name}\n분석 대상 기업: {competitor}\n\n근거 자료:\n{format_evidence(evidence)}"
+    if feedback:
+        request += f"\n\n직전 분석의 평가 결과 부족한 점: {feedback}\n이 부분을 보완해 형식에 맞게 다시 작성하세요."
     messages = [
         SystemMessage(content=COMPETITOR_ANALYST_SYSTEM),
-        HumanMessage(content=(
-            f"분석 아이템: {item_name}\n분석 대상 기업: {competitor}\n\n"
-            f"근거 자료:\n{format_evidence(evidence)}"
-        )),
+        HumanMessage(content=request),
     ]
     analysis = await ainvoke_tracked(messages, node="competitor_analyst")
     return {
         "competitor": competitor,
         "analysis": analysis,
         "sources": [e["source"] for e in evidence],
+        "evidence": evidence,
     }
 
 
@@ -103,7 +136,7 @@ async def competitor_analyst(state: AgentState) -> dict:
         # 실패한 갈래는 기록만 하고 나머지 갈래는 계속 진행
         reason = f"시간 제한 {BRANCH_TIMEOUT_SEC}초 초과" if isinstance(e, asyncio.TimeoutError) else f"{type(e).__name__}: {e}"
         emit(Progress(node="competitor_analyst", message=f"[{competitor}] 분석 실패 ({reason})"))
-        finding = {"competitor": competitor, "analysis": f"분석 실패 ({reason})", "sources": []}
+        finding = {"competitor": competitor, "analysis": f"분석 실패 ({reason})", "sources": [], "evidence": []}
 
     elapsed = int((time.perf_counter() - started) * 1000)
     emit(BranchEnd(node="competitor_analyst", branch=competitor, duration_ms=elapsed))

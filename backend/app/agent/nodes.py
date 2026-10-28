@@ -4,7 +4,7 @@
   researcher          근거 자료 수집
   competitor_analyst  분석 대상 기업별 현황 분석
   writer              보고서 작성 (답변 스트리밍)
-  step_evaluator      작성된 보고서 평가
+  step_evaluator      최종 보고서 평가 (5개 항목, 판정·기록 후 종료)
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import time
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.agent.evaluators import evaluate_report
 from app.agent.prompts import (
     COMPETITOR_ANALYST_SYSTEM,
     WRITER_SYSTEM,
@@ -22,7 +23,7 @@ from app.agent.prompts import (
 from app.agent.state import AgentState
 from app.agent.tracing import traced
 from app.events import BranchEnd, BranchStart, Evaluation, Progress, Token, emit
-from app.llm import BudgetExceeded, ainvoke_tracked, astream_tracked, budget_exceeded
+from app.llm import BudgetExceeded, ainvoke_tracked, astream_tracked
 from app.retrieval import index_exists, search_docs, search_web, web_search_enabled
 
 
@@ -191,29 +192,23 @@ async def writer(state: AgentState) -> dict:
 
 
 # ──────────────────────────────────────────────────────────────
-# step_evaluator : 보고서 평가
-#  - 통과하면 종료, 통과하지 못하면 writer 가 다시 작성합니다.
+# step_evaluator : 최종 보고서 평가
+#  - 5개 항목을 판정해 항목마다 evaluation 이벤트(stage="final:항목명")를 남기고 종료합니다.
+#  - 재작성하지 않습니다. (판정·기록이 목적이고, 재작성은 비용 상한을 넘김)
 # ──────────────────────────────────────────────────────────────
-MIN_REPORT_CHARS = 300
-
-
 @traced("step_evaluator")
 async def step_evaluator(state: AgentState) -> dict:
-    draft = state.get("draft", "")
     attempt = state.get("eval_attempts", 0) + 1
+    results = await evaluate_report(state)
+    for name, passed, reason in results:
+        emit(Evaluation(stage=f"final:{name}", passed=passed, reason=reason, attempt=attempt))
 
-    passed = len(draft.strip()) >= MIN_REPORT_CHARS
-    reason = "보고서 분량 충족" if passed else f"보고서 분량 부족 ({len(draft.strip())}자)"
-
-    emit(Evaluation(stage="report", passed=passed, reason=reason, attempt=attempt))
-    return {"eval_passed": passed, "eval_reason": reason, "eval_attempts": attempt}
-
-
-def route_after_evaluation(state: AgentState) -> str:
-    if state.get("eval_passed"):
-        return "end"
-    if budget_exceeded():
-        # 비용 상한에 도달했으면 재시도하지 않고 종료
-        emit(Progress(node="step_evaluator", message="[비용 상한] 도달로 보고서 재작성을 생략하고 종료"))
-        return "end"
-    return "writer"
+    passed_count = sum(1 for _, passed, _ in results if passed)
+    reason = f"최종 평가 {passed_count}/{len(results)}개 항목 통과"
+    emit(Progress(node="step_evaluator", message=reason))
+    return {
+        "eval_passed": passed_count == len(results),
+        "eval_reason": reason,
+        "eval_attempts": attempt,
+        "final_eval": [{"stage": name, "passed": passed, "reason": r} for name, passed, r in results],
+    }

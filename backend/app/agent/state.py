@@ -49,3 +49,4 @@ class AgentState(TypedDict, total=False):
     eval_passed: bool
     eval_reason: str
     eval_attempts: int
+    final_eval: list[dict]              # 최종 보고서 항목별 판정 (안정성 확인용)

@@ -78,10 +78,11 @@ def _emit_usage(node: str, message) -> None:
     ))
 
 
-async def ainvoke_tracked(messages: list[BaseMessage], node: str) -> str:
-    """LLM을 한 번 호출하고 응답 텍스트를 돌려줍니다. (사용량 이벤트 자동 발생)"""
+async def ainvoke_tracked(messages: list[BaseMessage], node: str, json_mode: bool = False) -> str:
+    """LLM을 한 번 호출하고 응답 텍스트를 돌려줍니다. (사용량 이벤트 자동 발생, json_mode=True 면 JSON 응답)"""
     _check_budget(node)
-    response = await get_llm().ainvoke(messages)
+    llm = get_llm().bind(response_format={"type": "json_object"}) if json_mode else get_llm()
+    response = await llm.ainvoke(messages)
     _emit_usage(node, response)
     return response.content
 

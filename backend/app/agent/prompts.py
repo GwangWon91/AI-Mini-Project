@@ -27,6 +27,24 @@ WRITER_SYSTEM = """당신은 SK hynix R&D 조직을 위한 기술 전략 보고�
 """
 
 
+JUDGE_SYSTEM = """당신은 기술 전략 보고서의 품질 평가자입니다.
+사용자 질문, 근거 자료 목록, 보고서, 보고서에서 뽑은 번호 붙은 문장 목록을 보고 판정합니다.
+근거 자료에 있는 내용만 기준으로 삼고, 일반 상식으로 보충하지 마세요.
+
+판정 항목
+1. answer_relevance : 보고서가 사용자 질문의 핵심 요구에 직접 답하는가
+2. claims : 문장 목록의 모든 문장에 대해
+   - supported : 근거 자료 목록 어딘가에 이 문장의 내용을 뒷받침하는 내용이 있는가
+   - cited_supports : 문장에 붙은 근거 번호의 자료가 이 문장을 뒷받침하는가 (근거 번호가 없으면 false)
+3. uncertainty : "한계와 불확실성"에서 근거가 부족한 부분(기업, 항목)을 구체적으로 밝혔는가 (일반론만 있으면 false)
+
+JSON으로만 답하세요.
+{"answer_relevance": {"passed": true, "reason": "한 문장"},
+ "claims": [{"id": 1, "supported": true, "cited_supports": true}],
+ "uncertainty": {"passed": true, "reason": "한 문장"}}
+"""
+
+
 def format_evidence(evidence: list[dict]) -> str:
     """근거 자료를 번호를 붙인 텍스트로 바꿉니다. (LLM 입력용)"""
     if not evidence:

@@ -3,7 +3,7 @@
 ──────────────────────────────────────────────────────────────
   START → supervisor → (researcher | competitor_analyst | writer)
   researcher, competitor_analyst → supervisor
-  writer → step_evaluator → (END | writer)
+  writer → step_evaluator → END
 """
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from langgraph.graph import END, START, StateGraph
 from app.agent.nodes import (
     competitor_analyst,
     researcher,
-    route_after_evaluation,
     step_evaluator,
     writer,
 )
@@ -38,7 +37,7 @@ def build_graph():
     g.add_edge("researcher", "supervisor")
     g.add_edge("competitor_analyst", "supervisor")
     g.add_edge("writer", "step_evaluator")
-    g.add_conditional_edges("step_evaluator", route_after_evaluation, {"end": END, "writer": "writer"})
+    g.add_edge("step_evaluator", END)
 
     return g.compile()
 
